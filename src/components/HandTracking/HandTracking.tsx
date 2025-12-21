@@ -45,7 +45,7 @@ export default function HandTracking({ onGestureChange, isStarted }: HandTrackin
           onGestureChangeRef.current({
             state: 'HEART',
             handX: 0.5,
-            statusText: '🫶 Tình Yêu',
+            statusText: '🫶 Anh Yêu Em',
             statusColor: '#FF69B4',
           });
           return;
