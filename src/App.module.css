@@ -1,0 +1,18 @@
+.app {
+  margin: 0;
+  overflow: hidden;
+  background-color: #000000;
+  font-family: 'Segoe UI', sans-serif;
+  width: 100vw;
+  height: 100vh;
+  position: relative;
+}
+
+.uiLayer {
+  position: absolute;
+  bottom: 30px;
+  width: 100%;
+  text-align: center;
+  pointer-events: none;
+  z-index: 100;
+}
