@@ -1,77 +1,72 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef } from 'react';
 import * as THREE from 'three';
-import type { Config, SceneState, ParticleGroup } from '../../types';
+import type { Config, ParticleGroup, SceneItem } from '../../types';
 import {
   createParticleSystem,
   updateParticleGroup,
-  createPhotoMeshes,
   createDecorations,
 } from '../../utils/threeHelpers';
+import { createGlowTexture, createTitleTexture, createStarTexture } from '../../utils/textureGenerator';
 import {
-  createCustomTexture,
-  createTitleTexture,
-  createStarTexture,
-  createLoveTexture,
-} from '../../utils/textureGenerator';
+  createBackdrop,
+  createGifts,
+  updateGifts,
+  createButterflies,
+  updateButterflies,
+  createSnowfall,
+  updateSnowfall,
+} from '../../utils/winterScene';
+import { createPhotoRing, updatePhotoRing } from '../../utils/photoRing';
+import type { PhotoRing } from '../../utils/photoRing';
+import type { Butterfly, Gift, Snowfall } from '../../utils/winterScene';
 import styles from './ChristmasScene.module.css';
 
 interface ChristmasSceneProps {
-  state: SceneState;
-  handX: number;
   isStarted: boolean;
+  /** Holds the photos still, e.g. while something is open */
+  paused: boolean;
+  onItemClick: (item: SceneItem) => void;
 }
 
 const CONFIG: Config = {
-  goldCount: 2000,
-  redCount: 300,
-  giftCount: 150,
-  explodeRadius: 65,
-  photoOrbitRadius: 25,
+  leafCount: 14000,
+  lightCount: 170,
   treeHeight: 70,
-  treeBaseRadius: 35,
+  treeBaseRadius: 30,
 };
 
-export default function ChristmasScene({ state, handX, isStarted }: ChristmasSceneProps) {
+const BACKGROUND_COLOR = 0x0a1630;
+
+// Camera distance limits for mouse wheel zoom
+const DEFAULT_ZOOM = 130;
+const MIN_ZOOM = 82;
+const MAX_ZOOM = 220;
+
+export default function ChristmasScene({ isStarted, paused, onItemClick }: ChristmasSceneProps) {
   const containerRef = useRef<HTMLDivElement>(null);
   const sceneRef = useRef<THREE.Scene | null>(null);
   const cameraRef = useRef<THREE.PerspectiveCamera | null>(null);
   const rendererRef = useRef<THREE.WebGLRenderer | null>(null);
   const animationIdRef = useRef<number>(0);
+  const targetZoomRef = useRef(DEFAULT_ZOOM);
 
-  const groupGoldRef = useRef<ParticleGroup | null>(null);
-  const groupRedRef = useRef<ParticleGroup | null>(null);
-  const groupGiftRef = useRef<ParticleGroup | null>(null);
-  const photoMeshesRef = useRef<THREE.Mesh[]>([]);
-  const titleMeshRef = useRef<THREE.Mesh | null>(null);
+  const groupLeafRef = useRef<ParticleGroup | null>(null);
+  const groupLightRef = useRef<ParticleGroup | null>(null);
+  const butterfliesRef = useRef<Butterfly[]>([]);
+  const snowfallRef = useRef<Snowfall | null>(null);
   const starMeshRef = useRef<THREE.Mesh | null>(null);
-  const loveMeshRef = useRef<THREE.Mesh | null>(null);
 
-  const [selectedIndex, setSelectedIndex] = useState(0);
-  const [photoTextures, setPhotoTextures] = useState<(THREE.Texture | null)[]>(
-    Array(5).fill(null)
-  );
+  const photoRingRef = useRef<PhotoRing | null>(null);
+  const giftsRef = useRef<Gift[]>([]);
+  const hoveredRef = useRef<SceneItem | null>(null);
+  const pausedRef = useRef(paused);
+  const onItemClickRef = useRef(onItemClick);
 
-  // Load photo textures
+  // Let the running scene see the latest props without being rebuilt
   useEffect(() => {
-    const loader = new THREE.TextureLoader();
-    const photoFiles = [
-      '/image1.jpeg',
-      '/image2.jpeg',
-      '/image3.jpeg',
-      '/image4.jpeg',
-      '/image5.jpeg',
-    ];
-
-    photoFiles.forEach((file, i) => {
-      loader.load(file, (texture) => {
-        setPhotoTextures((prev) => {
-          const newTextures = [...prev];
-          newTextures[i] = texture;
-          return newTextures;
-        });
-      });
-    });
-  }, []);
+    pausedRef.current = paused;
+    onItemClickRef.current = onItemClick;
+  }, [paused, onItemClick]);
 
   // Initialize Three.js scene
   useEffect(() => {
@@ -79,7 +74,8 @@ export default function ChristmasScene({ state, handX, isStarted }: ChristmasSce
 
     // Setup scene
     const scene = new THREE.Scene();
-    scene.fog = new THREE.FogExp2(0x000000, 0.002);
+    scene.fog = new THREE.FogExp2(BACKGROUND_COLOR, 0.002);
+    scene.background = new THREE.Color(BACKGROUND_COLOR);
     sceneRef.current = scene;
 
     // Setup camera
@@ -89,7 +85,8 @@ export default function ChristmasScene({ state, handX, isStarted }: ChristmasSce
       0.1,
       1000
     );
-    camera.position.z = 100;
+    // Low viewpoint so the ground looks nearly flat
+    camera.position.set(0, -15, targetZoomRef.current);
     cameraRef.current = camera;
 
     // Setup renderer
@@ -99,50 +96,38 @@ export default function ChristmasScene({ state, handX, isStarted }: ChristmasSce
     containerRef.current.appendChild(renderer.domElement);
     rendererRef.current = renderer;
 
-    // Create textures
-    const textures = {
-      gold: createCustomTexture('gold'),
-      red: createCustomTexture('red'),
-      gift: createCustomTexture('gift'),
-    };
+    const glowTexture = createGlowTexture();
+
+    createBackdrop(scene, glowTexture);
 
     // Create particle systems
-    groupGoldRef.current = createParticleSystem(
+    groupLeafRef.current = createParticleSystem(
       scene,
-      'gold',
-      CONFIG.goldCount,
-      2.0,
-      textures.gold,
+      'leaf',
+      CONFIG.leafCount,
+      1.0,
+      glowTexture,
       CONFIG
     );
-    groupRedRef.current = createParticleSystem(
+    groupLightRef.current = createParticleSystem(
       scene,
-      'red',
-      CONFIG.redCount,
+      'light',
+      CONFIG.lightCount,
       3.5,
-      textures.red,
+      glowTexture,
       CONFIG
     );
-    groupGiftRef.current = createParticleSystem(
-      scene,
-      'gift',
-      CONFIG.giftCount,
-      3.0,
-      textures.gift,
-      CONFIG
-    );
+    giftsRef.current = createGifts(scene, glowTexture);
+    butterfliesRef.current = createButterflies(scene, glowTexture);
+    snowfallRef.current = createSnowfall(scene, glowTexture);
 
-    // Create photos
-    photoMeshesRef.current = createPhotoMeshes(scene, photoTextures);
+    photoRingRef.current = createPhotoRing(scene);
 
     // Create decorations
     const titleTexture = createTitleTexture();
     const starTexture = createStarTexture();
-    const loveTexture = createLoveTexture();
-    const { titleMesh, starMesh, loveMesh } = createDecorations(scene, titleTexture, starTexture, loveTexture, CONFIG);
-    titleMeshRef.current = titleMesh;
+    const { starMesh } = createDecorations(scene, titleTexture, starTexture, CONFIG);
     starMeshRef.current = starMesh;
-    loveMeshRef.current = loveMesh;
 
     // Handle window resize
     const handleResize = () => {
@@ -154,9 +139,51 @@ export default function ChristmasScene({ state, handX, isStarted }: ChristmasSce
     };
     window.addEventListener('resize', handleResize);
 
+    // Zoom with the mouse wheel: up = closer, down = farther
+    const handleWheel = (e: WheelEvent) => {
+      e.preventDefault();
+      // Firefox may report lines instead of pixels
+      const delta = e.deltaMode === WheelEvent.DOM_DELTA_LINE ? e.deltaY * 33 : e.deltaY;
+      targetZoomRef.current = THREE.MathUtils.clamp(
+        targetZoomRef.current + delta * 0.08,
+        MIN_ZOOM,
+        MAX_ZOOM
+      );
+    };
+    window.addEventListener('wheel', handleWheel, { passive: false });
+
+    // Hover and click on photos and gifts
+    const raycaster = new THREE.Raycaster();
+    const pickItem = (e: MouseEvent): SceneItem | null => {
+      const pointer = new THREE.Vector2(
+        (e.clientX / window.innerWidth) * 2 - 1,
+        1 - (e.clientY / window.innerHeight) * 2
+      );
+      raycaster.setFromCamera(pointer, camera);
+      const meshes = photoRingRef.current?.meshes.filter((mesh) => mesh.visible) ?? [];
+      const boxes = giftsRef.current.map((gift) => gift.box);
+      const hit = raycaster.intersectObjects([...meshes, ...boxes], false)[0];
+      return hit ? (hit.object.userData.item as SceneItem) : null;
+    };
+    const canvas = renderer.domElement;
+    const setHovered = (item: SceneItem | null) => {
+      hoveredRef.current = item;
+      canvas.style.cursor = item === null ? '' : 'pointer';
+    };
+    canvas.addEventListener('pointermove', (e) => {
+      if (e.pointerType === 'mouse') setHovered(pickItem(e));
+    });
+    canvas.addEventListener('pointerleave', () => setHovered(null));
+    canvas.addEventListener('click', (e) => {
+      const item = pickItem(e);
+      if (item?.kind === 'gift') giftsRef.current[item.index].opened = true;
+      if (item) onItemClickRef.current(item);
+    });
+
     // Cleanup
     return () => {
       window.removeEventListener('resize', handleResize);
+      window.removeEventListener('wheel', handleWheel);
       if (animationIdRef.current) {
         cancelAnimationFrame(animationIdRef.current);
       }
@@ -167,112 +194,65 @@ export default function ChristmasScene({ state, handX, isStarted }: ChristmasSce
     };
   }, [isStarted]);
 
-  // Update photo textures when loaded
-  useEffect(() => {
-    photoMeshesRef.current.forEach((mesh, i) => {
-      if (photoTextures[i] && mesh.material) {
-        const material = mesh.material as THREE.MeshBasicMaterial;
-        material.map = photoTextures[i];
-        material.needsUpdate = true;
-      }
-    });
-  }, [photoTextures]);
-
   // Animation loop
   useEffect(() => {
     if (!isStarted) return;
 
+    let lastTime = Date.now() * 0.001;
+
     const animate = () => {
       const time = Date.now() * 0.001;
-      const speed = 0.08;
-      const handRotY = (handX - 0.5) * 4.0;
+      const hovered = hoveredRef.current;
+      // Capped so photos don't jump after the tab was in the background
+      const delta = Math.min(time - lastTime, 0.1);
+      lastTime = time;
 
       // Update particle groups
-      if (groupGoldRef.current) {
-        updateParticleGroup(groupGoldRef.current, 'gold', state, speed, handRotY, time);
+      if (groupLeafRef.current) {
+        updateParticleGroup(groupLeafRef.current, 'leaf', time);
       }
-      if (groupRedRef.current) {
-        updateParticleGroup(groupRedRef.current, 'red', state, speed, handRotY, time);
+      if (groupLightRef.current) {
+        updateParticleGroup(groupLightRef.current, 'light', time);
       }
-      if (groupGiftRef.current) {
-        updateParticleGroup(groupGiftRef.current, 'gift', state, speed, handRotY, time);
+      if (snowfallRef.current) {
+        updateSnowfall(snowfallRef.current, time);
+      }
+      if (cameraRef.current) {
+        updateButterflies(butterfliesRef.current, time, cameraRef.current.aspect);
       }
 
-      // Update based on state
-      if (state === 'TREE') {
-        if (titleMeshRef.current) {
-          titleMeshRef.current.visible = true;
-          titleMeshRef.current.scale.lerp(new THREE.Vector3(1, 1, 1), 0.1);
+      updateGifts(giftsRef.current, time, hovered?.kind === 'gift' ? hovered.index : null);
+
+      // Spin and twinkle the star
+      if (starMeshRef.current) {
+        starMeshRef.current.rotation.z -= 0.02;
+        const starMat = starMeshRef.current.material as THREE.MeshBasicMaterial;
+        starMat.opacity = 0.9 + 0.1 * Math.sin(time * 5);
+      }
+
+      // Ease the camera toward the wheel zoom target
+      if (cameraRef.current) {
+        cameraRef.current.position.z +=
+          (targetZoomRef.current - cameraRef.current.position.z) * 0.1;
+        // Rise slightly towards the photos when moving in close
+        cameraRef.current.position.y = THREE.MathUtils.mapLinear(
+          Math.min(cameraRef.current.position.z, DEFAULT_ZOOM),
+          MIN_ZOOM,
+          DEFAULT_ZOOM,
+          -11,
+          -15
+        );
+
+        if (photoRingRef.current) {
+          updatePhotoRing(
+            photoRingRef.current,
+            cameraRef.current,
+            time,
+            delta,
+            hovered?.kind === 'photo' ? hovered.index : null,
+            pausedRef.current
+          );
         }
-        if (starMeshRef.current) {
-          starMeshRef.current.visible = true;
-          starMeshRef.current.rotation.z -= 0.02;
-          const starMat = starMeshRef.current.material as THREE.MeshBasicMaterial;
-          starMat.opacity = 0.7 + 0.3 * Math.sin(time * 5);
-        }
-        if (loveMeshRef.current) {
-          loveMeshRef.current.visible = false;
-        }
-        photoMeshesRef.current.forEach((mesh) => {
-          mesh.scale.lerp(new THREE.Vector3(0, 0, 0), 0.1);
-          if (mesh.scale.x < 0.01) mesh.visible = false;
-        });
-      } else if (state === 'HEART') {
-        if (titleMeshRef.current) titleMeshRef.current.visible = false;
-        if (starMeshRef.current) starMeshRef.current.visible = false;
-        if (loveMeshRef.current) {
-          loveMeshRef.current.visible = true;
-          const beatScale = 1 + Math.abs(Math.sin(time * 3)) * 0.1;
-          loveMeshRef.current.scale.set(beatScale, beatScale, 1);
-        }
-        photoMeshesRef.current.forEach((mesh) => {
-          mesh.visible = false;
-        });
-      } else if (state === 'EXPLODE') {
-        if (titleMeshRef.current) titleMeshRef.current.visible = false;
-        if (starMeshRef.current) starMeshRef.current.visible = false;
-        if (loveMeshRef.current) loveMeshRef.current.visible = false;
-
-        const baseAngle = groupGoldRef.current?.rotation.y || 0;
-        const angleStep = (Math.PI * 2) / 5;
-        let bestIdx = 0;
-        let maxZ = -999;
-
-        photoMeshesRef.current.forEach((mesh, i) => {
-          mesh.visible = true;
-          const angle = baseAngle + i * angleStep;
-          const x = Math.sin(angle) * CONFIG.photoOrbitRadius;
-          const z = Math.cos(angle) * CONFIG.photoOrbitRadius;
-          const y = Math.sin(time + i) * 3;
-
-          mesh.position.lerp(new THREE.Vector3(x, y, z), 0.1);
-          mesh.lookAt(cameraRef.current!.position);
-
-          if (z > maxZ) {
-            maxZ = z;
-            bestIdx = i;
-          }
-
-          if (z > 5) {
-            const distScale = 1.0 + (z / CONFIG.photoOrbitRadius) * 0.8;
-            mesh.scale.lerp(new THREE.Vector3(distScale, distScale, distScale), 0.1);
-          } else {
-            mesh.scale.lerp(new THREE.Vector3(0.6, 0.6, 0.6), 0.1);
-          }
-        });
-        setSelectedIndex(bestIdx);
-      } else if (state === 'PHOTO') {
-        if (loveMeshRef.current) loveMeshRef.current.visible = false;
-        photoMeshesRef.current.forEach((mesh, i) => {
-          if (i === selectedIndex) {
-            mesh.position.lerp(new THREE.Vector3(0, 0, 60), 0.1);
-            mesh.scale.lerp(new THREE.Vector3(5, 5, 5), 0.1);
-            mesh.lookAt(cameraRef.current!.position);
-            mesh.rotation.z = 0;
-          } else {
-            mesh.scale.lerp(new THREE.Vector3(0, 0, 0), 0.1);
-          }
-        });
       }
 
       if (rendererRef.current && sceneRef.current && cameraRef.current) {
@@ -289,7 +269,7 @@ export default function ChristmasScene({ state, handX, isStarted }: ChristmasSce
         cancelAnimationFrame(animationIdRef.current);
       }
     };
-  }, [isStarted, state, handX, selectedIndex]);
+  }, [isStarted]);
 
   return <div ref={containerRef} className={styles.container} />;
 }

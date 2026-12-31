@@ -1,48 +1,26 @@
-import * as THREE from 'three';
-
-export type SceneState = 'TREE' | 'EXPLODE' | 'PHOTO' | 'HEART';
+import type * as THREE from 'three';
 
 export interface Config {
-  goldCount: number;
-  redCount: number;
-  giftCount: number;
-  explodeRadius: number;
-  photoOrbitRadius: number;
+  leafCount: number;
+  lightCount: number;
   treeHeight: number;
   treeBaseRadius: number;
 }
 
 export interface ParticleGroupData {
-  treeTargets: number[];
-  explodeTargets: number[];
-  heartTargets: number[];
   phases: number[];
-  baseColor: THREE.Color;
-  baseSize: number;
+  baseColors: Float32Array;
 }
 
-export interface HandLandmark {
-  x: number;
-  y: number;
-  z: number;
-}
-
-export interface HandTrackingResult {
-  multiHandLandmarks: HandLandmark[][];
-  image: HTMLVideoElement | HTMLCanvasElement;
-}
-
-export interface GestureData {
-  state: SceneState;
-  handX: number;
-  statusText: string;
-  statusColor: string;
-}
-
-export type TextureType = 'gold' | 'red' | 'gift';
+export type TextureType = 'leaf' | 'light';
 
 export interface ParticleGroup extends THREE.Points {
   geometry: THREE.BufferGeometry & {
     userData: ParticleGroupData;
   };
 }
+
+/** Something in the scene that opens when clicked */
+export type SceneItem = { kind: 'photo'; index: number } | { kind: 'gift'; index: number };
+
+export type GiftContent = 'letter' | 'video' | 'empty';

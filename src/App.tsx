@@ -1,20 +1,56 @@
-import { useState, useRef } from 'react';
+import { useCallback, useState, useRef } from 'react';
 import ChristmasScene from './components/ChristmasScene';
-import HandTracking from './components/HandTracking';
-import { StartButton, StatusBadge, Guide } from './components/UI';
-import type { GestureData, SceneState } from './types';
+import SnowCover from './components/SnowCover';
+import { GiftViewer, PhotoViewer, StartButton, StatusBadge } from './components/UI';
+import type { GiftContent, SceneItem } from './types';
+import { PHOTOS } from './utils/photoRing';
+import { GIFT_COUNT } from './utils/winterScene';
 import styles from './App.module.css';
 
 const MUSIC_URL = '/audio.mp3';
 
+/** Hides the letter and the video in two random boxes */
+function hideGifts(): GiftContent[] {
+  const contents: GiftContent[] = Array(GIFT_COUNT).fill('empty');
+  const letter = Math.floor(Math.random() * GIFT_COUNT);
+  const video = (letter + 1 + Math.floor(Math.random() * (GIFT_COUNT - 1))) % GIFT_COUNT;
+  contents[letter] = 'letter';
+  contents[video] = 'video';
+  return contents;
+}
+
 function App() {
   const [isStarted, setIsStarted] = useState(false);
-  const [state, setState] = useState<SceneState>('TREE');
-  const [handX, setHandX] = useState(0.5);
-  const [statusText, setStatusText] = useState('🎄 Giang Sinh An Lanh 🎄');
-  const [statusColor, setStatusColor] = useState('#FFF');
 
   const audioRef = useRef<HTMLAudioElement | null>(null);
+
+  const [openItem, setOpenItem] = useState<SceneItem | null>(null);
+
+  const [giftContents] = useState(hideGifts);
+  const [found, setFound] = useState<GiftContent[]>([]);
+
+  const playMusic = useCallback(() => {
+    audioRef.current?.play().catch((e) => console.error('Failed to play audio:', e));
+  }, []);
+
+  const handleItemClick = useCallback((item: SceneItem) => {
+    setOpenItem(item);
+    if (item.kind !== 'gift') return;
+
+    const content = giftContents[item.index];
+    // The video has its own sound
+    if (content === 'video') audioRef.current?.pause();
+    if (content !== 'empty') {
+      setFound((prev) => (prev.includes(content) ? prev : [...prev, content]));
+    }
+  }, [giftContents]);
+
+  const showPhoto = useCallback((index: number) => setOpenItem({ kind: 'photo', index }), []);
+
+  const closeItem = useCallback(() => {
+    setOpenItem(null);
+    if (audioRef.current?.paused) playMusic();
+  }, [playMusic]);
 
   const handleStart = () => {
     setIsStarted(true);
@@ -26,31 +62,44 @@ function App() {
       audioRef.current.volume = 1.0;
     }
 
-    audioRef.current
-      .play()
-      .catch((e) => console.error('Failed to play audio:', e));
+    playMusic();
   };
 
-  const handleGestureChange = (data: GestureData) => {
-    setState(data.state);
-    setHandX(data.handX);
-    setStatusText(data.statusText);
-    setStatusColor(data.statusColor);
-  };
+  const statusText =
+    isStarted && found.length < 2
+      ? `🎁 Tìm 2 món quà bí mật trong ${GIFT_COUNT} hộp: ${found.length}/2`
+      : '🎄 Giang Sinh An Lanh 🎄';
 
   return (
     <div className={styles.app}>
-      <ChristmasScene state={state} handX={handX} isStarted={isStarted} />
-
-      {isStarted && (
-        <HandTracking onGestureChange={handleGestureChange} isStarted={isStarted} />
-      )}
+      <ChristmasScene
+        isStarted={isStarted}
+        paused={openItem !== null}
+        onItemClick={handleItemClick}
+      />
 
       <div className={styles.uiLayer}>
-        <StatusBadge text={statusText} color={statusColor} />
-        <Guide />
+        <StatusBadge text={statusText} color={isStarted ? '#3b4a6b' : '#FFF'} />
         {!isStarted && <StartButton onClick={handleStart} />}
       </div>
+
+      {isStarted && <SnowCover paused={openItem !== null} />}
+
+      {openItem?.kind === 'photo' && (
+        <PhotoViewer
+          photos={PHOTOS}
+          index={openItem.index}
+          onChange={showPhoto}
+          onClose={closeItem}
+        />
+      )}
+      {openItem?.kind === 'gift' && (
+        <GiftViewer
+          content={giftContents[openItem.index]}
+          index={openItem.index}
+          onClose={closeItem}
+        />
+      )}
     </div>
   );
 }

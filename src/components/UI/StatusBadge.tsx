@@ -7,7 +7,7 @@ interface StatusBadgeProps {
 
 export default function StatusBadge({ text, color }: StatusBadgeProps) {
   return (
-    <div className={styles.badge} style={{ color, borderColor: color }}>
+    <div className={styles.badge} style={{ color }}>
       {text}
     </div>
   );
