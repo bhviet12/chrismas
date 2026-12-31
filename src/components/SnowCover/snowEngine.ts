@@ -1,7 +1,7 @@
 const CELL = 8; // pixels per snow cell
 const COVER_SECONDS = 2.2; // time to white out the screen
 const REFILL_SECONDS = 18; // time for untouched snow to cover the page again
-const REFILL_DELAY = 1; // pause after the last wipe before it builds up
+const PARK_AFTER = 0.6; // the ball rolls out of the way once no snow is being wiped
 const CLEAR_AT = 0.88; // wiped share that counts as done
 const REST_RADIUS = 28;
 // Center of the resting ball, matches .ball in the CSS
@@ -23,8 +23,12 @@ interface Flake {
 export interface SnowEngine {
   wipe: (x: number, y: number) => void;
   lift: () => void;
+  /** Whether snow hides this point, so it should not be clickable */
+  isCovered: (x: number, y: number) => boolean;
+  /** Someone is using the page: stop building up snow */
+  stopRefill: () => void;
   restart: () => void;
-  /** Snow builds up again gradually after the page was cleared */
+  /** Snow gradually covers the page again */
   snowBack: () => void;
   destroy: () => void;
 }
@@ -51,6 +55,7 @@ export function createSnowEngine(
   let phase: Phase = 'covering';
   let phaseTime = 0;
   let sinceWipe = 0;
+  let refilling = false;
   let wiped = 0;
   let pointer: { x: number; y: number } | null = null;
   let frame = 0;
@@ -137,6 +142,7 @@ export function createSnowEngine(
     if (phase === 'returning') {
       // Touched early: the light dusting melts. Otherwise it must be wiped again.
       phase = wiped > 0.5 ? 'gathering' : 'wiping';
+      refilling = false;
       phaseTime = 0;
     }
     if (phase !== 'wiping') return;
@@ -146,19 +152,24 @@ export function createSnowEngine(
       ball.y = y;
       onEvent('wiped');
     }
+    let removed = 0;
     const from = pointer ?? { x, y };
     const radius = Math.max(36, Math.min(width, height) * 0.07) + ball.r * 0.5;
     const steps = Math.max(1, Math.ceil(Math.hypot(x - from.x, y - from.y) / (radius * 0.4)));
     for (let s = 1; s <= steps; s++) {
       const t = s / steps;
       stamp(from.x + (x - from.x) * t, from.y + (y - from.y) * t, radius, (i, f) => {
+        const before = snow[i];
         snow[i] *= clamp(1 - f * 3, 0, 1);
+        removed += before - snow[i];
       });
     }
     pointer = { x, y };
-    ball.targetX = x;
-    ball.targetY = y;
-    sinceWipe = 0;
+    if (removed > 1) {
+      ball.targetX = x;
+      ball.targetY = y;
+      sinceWipe = 0;
+    }
   };
 
   const roll = (dx: number, dy: number) => {
@@ -196,17 +207,18 @@ export function createSnowEngine(
         onEvent('covered');
       }
     } else if (phase === 'wiping' || phase === 'returning') {
-      const refill = sinceWipe > REFILL_DELAY ? dt / REFILL_SECONDS : 0;
+      const refill = refilling ? dt / REFILL_SECONDS : 0;
       let total = 0;
       for (let i = 0; i < snow.length; i++) {
         if (refill) snow[i] = Math.min(1, snow[i] + refill * (0.5 + grain[i]));
         total += snow[i];
       }
       wiped = 1 - total / snow.length;
-      if (wiped < 0.15 && sinceWipe > REFILL_DELAY && ball.shown) {
+      if (wiped < 0.15 && refilling && ball.shown) {
         // Nearly covered again: finish quickly and start over, with the hint
         phase = 'covering';
         phaseTime = 0;
+        refilling = false;
       } else if (phase === 'wiping' && wiped >= CLEAR_AT) {
         phase = 'gathering';
         phaseTime = 0;
@@ -214,10 +226,6 @@ export function createSnowEngine(
     } else if (phase === 'gathering') {
       const keep = Math.exp(-dt * 3);
       for (let i = 0; i < snow.length; i++) snow[i] *= keep;
-      if (phaseTime > 0.8) {
-        ball.targetX = width - REST_RIGHT;
-        ball.targetY = height - REST_BOTTOM;
-      }
       const left = Math.hypot(ball.targetX - ball.x, ball.targetY - ball.y);
       if (phaseTime > 2 && left < 1 && Math.abs(ball.r - REST_RADIUS) < 0.5) {
         snow.fill(0);
@@ -230,7 +238,7 @@ export function createSnowEngine(
     flakes.forEach((flake) => {
       flake.y += flake.speed * dt;
       flake.x += Math.sin(phaseTime * 2 + flake.sway) * 20 * dt;
-      if ((phase === 'wiping' || phase === 'returning') && sinceWipe > REFILL_DELAY && Math.random() < dt * 0.5) {
+      if (refilling && Math.random() < dt * 0.5) {
         stamp(flake.x, flake.y, 18 + flake.r * 5, (i, f) => {
           snow[i] = Math.min(1, snow[i] + f * 0.5);
         });
@@ -243,13 +251,18 @@ export function createSnowEngine(
     // The ball holds exactly the snow that was wiped away
     if (ball.shown && phase !== 'resting') {
       const full = Math.min(width, height) * 0.13;
-      const parked = phase === 'gathering' && phaseTime > 0.8;
+      const parked =
+        (phase === 'gathering' && phaseTime > 0.8) || (phase === 'wiping' && sinceWipe > PARK_AFTER);
+      if (parked) {
+        ball.targetX = width - REST_RIGHT;
+        ball.targetY = height - REST_BOTTOM;
+      }
       let targetR = 12 + full * Math.sqrt(clamp(wiped, 0, 1));
       if (phase === 'covering') targetR = 0;
       if (parked) targetR = REST_RADIUS;
       if (phase === 'returning') targetR = REST_RADIUS * Math.sqrt(clamp(wiped, 0, 1));
       ball.r += (targetR - ball.r) * (1 - Math.exp(-dt * 5));
-      const ease = 1 - Math.exp(-dt * (phase === 'gathering' ? 4 : 14));
+      const ease = 1 - Math.exp(-dt * (parked ? 4 : 14));
       const dx = (ball.targetX - ball.x) * ease;
       const dy = (ball.targetY - ball.y) * ease;
       ball.x += dx;
@@ -333,6 +346,7 @@ export function createSnowEngine(
     cancelAnimationFrame(frame);
     phase = 'covering';
     phaseTime = 0;
+    refilling = false;
     wiped = 0;
     pointer = null;
     ball.shown = false;
@@ -350,12 +364,23 @@ export function createSnowEngine(
     lift: () => {
       pointer = null;
     },
+    isCovered: (x, y) => {
+      if (phase === 'covering') return true;
+      if (phase === 'resting') return false;
+      const col = clamp(Math.floor(x / CELL), 0, cols - 1);
+      const row = clamp(Math.floor(y / CELL), 0, rows - 1);
+      return snow[row * cols + col] > 0.35;
+    },
+    stopRefill: () => {
+      if (phase === 'wiping') refilling = false;
+    },
     restart,
     snowBack: () => {
+      if (phase === 'wiping') refilling = true;
       if (phase !== 'resting') return;
       phase = 'returning';
       phaseTime = 0;
-      sinceWipe = REFILL_DELAY;
+      refilling = true;
       // Start from an empty sky
       flakes.forEach((flake) => {
         flake.y = -Math.random() * height;

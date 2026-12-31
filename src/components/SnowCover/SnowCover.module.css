@@ -2,11 +2,7 @@
   position: absolute;
   inset: 0;
   z-index: 150;
-  touch-action: none;
-  cursor: grab;
-}
-
-.cleared {
+  /* The page underneath stays usable; SnowCover blocks clicks on snow itself */
   pointer-events: none;
 }
 

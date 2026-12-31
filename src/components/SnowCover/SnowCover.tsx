@@ -3,16 +3,20 @@ import { createSnowEngine } from './snowEngine';
 import type { SnowEngine } from './snowEngine';
 import styles from './SnowCover.module.css';
 
-// Snow returns when nobody touches the cleared page for this long
+// Snow covers the page again when nobody touches it for this long
 const IDLE_MS = 30_000;
-const ACTIVITY = ['pointermove', 'pointerdown', 'wheel', 'keydown'];
+// Moving further than this while pressed is a wipe, not a click
+const DRAG_PX = 10;
 
 interface SnowCoverProps {
   /** Holds the snow off, e.g. while a photo, the letter or the video is open */
   paused: boolean;
 }
 
-/** Snow that hides the page until it is wiped away and rolled into a ball. */
+/**
+ * Snow that hides the page until it is wiped away and rolled into a ball.
+ * Wiped areas can be used right away, without clearing the whole page.
+ */
 export default function SnowCover({ paused }: SnowCoverProps) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const engineRef = useRef<SnowEngine | null>(null);
@@ -30,22 +34,69 @@ export default function SnowCover({ paused }: SnowCoverProps) {
   }, []);
 
   useEffect(() => {
-    if (!cleared || paused) return;
+    const engine = engineRef.current;
+    if (!engine || paused) return;
+
     let timer = 0;
-    const waitForIdle = () => {
+    let press = { x: 0, y: 0, covered: false };
+
+    const active = () => {
+      engine.stopRefill();
       clearTimeout(timer);
       timer = window.setTimeout(() => {
         setCleared(false);
-        engineRef.current?.snowBack();
+        engine.snowBack();
       }, IDLE_MS);
     };
-    waitForIdle();
-    ACTIVITY.forEach((name) => window.addEventListener(name, waitForIdle));
+
+    const handleDown = (e: PointerEvent) => {
+      active();
+      // Checked before wiping: a tap on snow only wipes it
+      press = { x: e.clientX, y: e.clientY, covered: engine.isCovered(e.clientX, e.clientY) };
+      engine.wipe(e.clientX, e.clientY);
+    };
+    const handleMove = (e: PointerEvent) => {
+      active();
+      engine.wipe(e.clientX, e.clientY);
+    };
+    const handleUp = (e: PointerEvent) => {
+      if (e.pointerType !== 'mouse') engine.lift();
+    };
+    const handleOut = (e: PointerEvent) => {
+      if (!e.relatedTarget) engine.lift(); // left the window
+    };
+    const handleClick = (e: MouseEvent) => {
+      const dragged = Math.hypot(e.clientX - press.x, e.clientY - press.y) > DRAG_PX;
+      const onScene = e.target instanceof HTMLCanvasElement;
+      if (onScene && (press.covered || dragged)) e.stopPropagation();
+    };
+    const handleWheel = (e: WheelEvent) => {
+      active();
+      // Don't zoom a tree nobody can see
+      if (engine.isCovered(e.clientX, e.clientY)) e.stopPropagation();
+    };
+
+    active();
+    // Capture phase, to act before the scene does
+    window.addEventListener('pointerdown', handleDown, true);
+    window.addEventListener('pointermove', handleMove, true);
+    window.addEventListener('pointerup', handleUp, true);
+    window.addEventListener('pointerout', handleOut, true);
+    window.addEventListener('click', handleClick, true);
+    window.addEventListener('wheel', handleWheel, true);
+    window.addEventListener('keydown', active, true);
     return () => {
       clearTimeout(timer);
-      ACTIVITY.forEach((name) => window.removeEventListener(name, waitForIdle));
+      engine.lift();
+      window.removeEventListener('pointerdown', handleDown, true);
+      window.removeEventListener('pointermove', handleMove, true);
+      window.removeEventListener('pointerup', handleUp, true);
+      window.removeEventListener('pointerout', handleOut, true);
+      window.removeEventListener('click', handleClick, true);
+      window.removeEventListener('wheel', handleWheel, true);
+      window.removeEventListener('keydown', active, true);
     };
-  }, [cleared, paused]);
+  }, [paused]);
 
   const snowAgain = () => {
     setCleared(false);
@@ -53,22 +104,10 @@ export default function SnowCover({ paused }: SnowCoverProps) {
   };
 
   return (
-    <div
-      className={`${styles.cover} ${cleared ? styles.cleared : ''}`}
-      onPointerDown={(e) => engineRef.current?.wipe(e.clientX, e.clientY)}
-      onPointerMove={(e) => engineRef.current?.wipe(e.clientX, e.clientY)}
-      onPointerUp={(e) => {
-        if (e.pointerType !== 'mouse') engineRef.current?.lift();
-      }}
-      onPointerLeave={() => engineRef.current?.lift()}
-      onWheel={(e) => {
-        // Don't zoom the hidden tree
-        if (!cleared) e.stopPropagation();
-      }}
-    >
+    <div className={styles.cover}>
       <canvas ref={canvasRef} className={styles.canvas} />
       <p className={`${styles.hint} ${showHint ? styles.hintVisible : ''}`}>
-        ❄️ Lau hết tuyết để xem điều bất ngờ nhé ❄️
+        ❄️ Lau tuyết để xem điều bất ngờ nhé ❄️
       </p>
       {cleared && (
         <button className={styles.ball} aria-label="Cho tuyết phủ lại" onClick={snowAgain} />
